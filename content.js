@@ -154,7 +154,7 @@
       fetch(BASE + "data/catalog_installs.json", { cache: "no-store" }).then(function (r) { return r.json(); })
     ]).then(function (res) {
       var groups = (res[0].groups || []).filter(function (g) { return g.category === category; });
-      var products = (res[0].products || []).filter(function (p) { return p.category === category; });
+      var products = (res[0].products || []).filter(function (p) { return p.category === category && p.published !== false; });
       var installs = (res[1].installs || []).filter(function (i) { return i.category === category; });
       renderProduct(host, pg, groups, products, installs);
     }).catch(function () { /* keep static fallback */ });
@@ -281,10 +281,19 @@
     var desc = KO ? p.descriptionKo : p.descriptionEn;
     var feats = (KO ? p.featuresKo : p.featuresEn) || [];
     var sp = p.specifications || {};
+    var usedK = {};
     var rows = SPECK.map(function (k) {
+      usedK[k[0]] = 1;
       var v = sp[k[0]];
       if (!v || v === "-") return "";
       return '<tr><th>' + esc(KO ? k[1] : k[2]) + '</th><td>' + esc(tr(v)) + '</td></tr>';
+    }).join("");
+    // extra/custom spec rows added via admin (keys not in SPECK). Optional KO/EN labels in sp._labels[key]={ko,en}.
+    rows += Object.keys(sp).filter(function (k) {
+      return k !== "_labels" && !usedK[k] && sp[k] && sp[k] !== "-";
+    }).map(function (k) {
+      var lb = (sp._labels && sp._labels[k]) ? (KO ? sp._labels[k].ko : sp._labels[k].en) : k;
+      return '<tr><th>' + esc(lb || k) + '</th><td>' + esc(tr(sp[k])) + '</td></tr>';
     }).join("");
     var pid = p.procurementId
       ? '<span class="mp">' + L("나라장터 ", "Procurement ") + esc(p.procurementId) + '</span>'

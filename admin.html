@@ -197,7 +197,26 @@
   var contentSha = null;  // sha of content.json on GitHub (needed to update it)
   var activeTab = SECTIONS[0].key;
 
+  // ---- 제품 관리 (data/catalog_products.json) 상태 ----
+  var CAT_KEY = "__catalog__";
+  var PRODUCTS_PATH = "data/catalog_products.json";
+  var PDATA = null, productsSha = null, pLoaded = false, pOriginal = null;
+  var editingProductId = null;        // null = 목록, 그 외 = 해당 id 편집
+  var catFilter = { cat: "all", q: "" };
+  var CATLIST = [
+    { k:"roadstud", label:"도로표지병" }, { k:"lighting", label:"LED 경관조명기구" },
+    { k:"bollard", label:"볼라드" }, { k:"fence", label:"디자인형 울타리" },
+    { k:"signal", label:"바닥형 보행신호등" }, { k:"sign", label:"교통안전표지판" },
+    { k:"chevron", label:"갈매기표지판" }
+  ];
+  function catLabel(k){ for(var i=0;i<CATLIST.length;i++) if(CATLIST[i].k===k) return CATLIST[i].label; return k||""; }
+  var SPEC_KEYS = [
+    ["lighting","조명장치"],["power","전원장치"],["materials","주요재질"],
+    ["size","크기/규격"],["method","점등방식"],["consumption","소비전력"]
+  ];
+
   var $ = function(id){return document.getElementById(id);};
+  function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 
   // ---------- base64 (UTF-8 safe) ----------
   function b64EncodeUtf8(str){ return btoa(unescape(encodeURIComponent(str))); }
@@ -311,6 +330,7 @@
     var d=isDirty();
     $("dirtyLabel").innerHTML = d ? '<span class="dirty-dot"></span>저장하지 않은 변경사항' : '모든 변경사항 저장됨';
     $("saveBtn").disabled=!d; $("revertBtn").disabled=!d;
+    try{ if(typeof paintPBar==="function") paintPBar(); }catch(e){}
   }
 
   // ---------- tabs ----------
@@ -331,6 +351,10 @@
     });
     grp("제품 상세");
     tab("제품 상세페이지 ("+PRODUCT_PAGES.length+")", PP_KEY, function(){ activeTab=PP_KEY; renderTabs(); renderSection(); });
+    grp("제품 관리");
+    tab("개별 제품 관리"+(pLoaded?(" ("+PDATA.products.length+")"):"")+(pDirty()?" ·변경":""), CAT_KEY, function(){
+      activeTab=CAT_KEY; editingProductId=null; renderTabs(); renderSection();
+    });
     grp("사이트");
     tab("헤더 · 푸터 설정", SITE_KEY, function(){ activeTab=SITE_KEY; renderTabs(); renderSection(); });
     grp("문의");
@@ -346,8 +370,9 @@
   // ---------- section render ----------
   function renderSection(){
     var savebar=document.querySelector(".savebar");
-    if(savebar) savebar.style.display=(activeTab===INQ_KEY)?"none":"";
+    if(savebar) savebar.style.display=(activeTab===INQ_KEY||activeTab===CAT_KEY)?"none":"";
     if(activeTab===INQ_KEY){ renderInquiries($("sections")); return; }
+    if(activeTab===CAT_KEY){ renderCatalog($("sections")); return; }
     if(activeTab===SITE_KEY){ renderSiteEditor($("sections")); return; }
     if(activeTab===PP_KEY){ renderProductEditor($("sections")); return; }
     var s=secDef(activeTab);
@@ -833,6 +858,245 @@
   }
 
   // ---------- save / revert ----------
+  // ========== 제품 관리 (data/catalog_products.json) ==========
+  function pDirty(){ return PDATA && pOriginal!==null && JSON.stringify(PDATA)!==pOriginal; }
+
+  function loadProductsData(cb){
+    ghGet(PRODUCTS_PATH).then(function(file){
+      productsSha = file.sha || null;
+      var d;
+      try{ d = file.content ? JSON.parse(b64DecodeUtf8(file.content)) : {}; }catch(e){ d={}; }
+      if(!Array.isArray(d.products)) d.products=[];
+      if(!Array.isArray(d.groups)) d.groups=[];
+      PDATA=d; pOriginal=JSON.stringify(d); pLoaded=true;
+      if(cb) cb(true);
+    }).catch(function(err){ toast("제품 데이터 불러오기 실패: "+(err&&err.message||""),true); if(cb) cb(false); });
+  }
+
+  function renderCatalog(host){
+    host.innerHTML="";
+    if(!pLoaded){
+      host.innerHTML='<div class="muted" style="padding:34px;text-align:center">제품 데이터를 불러오는 중…</div>';
+      loadProductsData(function(ok){ if(activeTab===CAT_KEY){ renderTabs(); renderCatalog(host); } });
+      return;
+    }
+    if(editingProductId!=null) renderProductForm(host);
+    else renderProductList(host);
+  }
+
+  function pSaveBar(){
+    var bar=el("div"); bar.id="pbar"; bar.style.cssText="display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-bottom:12px;flex-wrap:wrap";
+    paintPBar(bar);
+    return bar;
+  }
+  function paintPBar(bar){
+    bar=bar||document.getElementById("pbar"); if(!bar) return;
+    bar.innerHTML="";
+    var d=pDirty();
+    var lbl=el("span","muted"); lbl.style.marginRight="auto";
+    lbl.innerHTML = d? '<span class="dirty-dot"></span>저장하지 않은 변경사항' : '모든 변경사항 저장됨';
+    bar.appendChild(lbl);
+    bar.appendChild(mkBtn("되돌리기","btn-line btn-sm",!d,function(){
+      if(confirm("불러온 뒤의 모든 변경을 취소할까요?")){ PDATA=JSON.parse(pOriginal); editingProductId=null; renderTabs(); renderCatalog($("sections")); }
+    }));
+    bar.appendChild(mkBtn(d?"제품 저장 & 게시":"저장됨","btn-green btn-sm",!d,saveProducts));
+  }
+
+  function renderProductList(host){
+    host.appendChild(pSaveBar());
+    var head=el("div","sec-head");
+    head.innerHTML='<h2>개별 제품 관리</h2><span class="cnt">전체 '+PDATA.products.length+'개 모델</span>';
+    host.appendChild(head);
+
+    // filter row
+    var fr=el("div"); fr.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;align-items:center";
+    var sel=el("select"); sel.style.cssText="padding:8px 11px;border:1px solid var(--line);border-radius:8px;font-size:14px";
+    var oAll=el("option"); oAll.value="all"; oAll.textContent="전체 카테고리"; if(catFilter.cat==="all")oAll.selected=true; sel.appendChild(oAll);
+    CATLIST.forEach(function(c){ var o=el("option"); o.value=c.k; o.textContent=c.label; if(catFilter.cat===c.k)o.selected=true; sel.appendChild(o); });
+    sel.onchange=function(){ catFilter.cat=sel.value; renderCatalog(host); };
+    fr.appendChild(sel);
+    var q=el("input"); q.type="text"; q.placeholder="제품명·모델명·식별번호 검색"; q.value=catFilter.q;
+    q.style.cssText="flex:1;min-width:180px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;font-size:14px";
+    q.oninput=function(){ catFilter.q=q.value; renderList(); };
+    fr.appendChild(q);
+    var addB=mkBtn("+ 신규 제품","btn-green btn-sm",false,function(){ addProduct(); });
+    fr.appendChild(addB);
+    host.appendChild(fr);
+
+    var listWrap=el("div"); host.appendChild(listWrap);
+    function renderList(){
+      listWrap.innerHTML="";
+      var qq=catFilter.q.trim().toLowerCase();
+      var rows=PDATA.products.filter(function(p){
+        if(catFilter.cat!=="all" && p.category!==catFilter.cat) return false;
+        if(qq){ var s=((p.nameKo||"")+" "+(p.nameEn||"")+" "+(p.model||"")+" "+(p.procurementId||"")).toLowerCase(); if(s.indexOf(qq)<0) return false; }
+        return true;
+      });
+      if(!rows.length){ listWrap.innerHTML='<div class="muted" style="padding:24px;text-align:center">해당 제품이 없습니다.</div>'; return; }
+      rows.forEach(function(p){
+        var idx=PDATA.products.indexOf(p);
+        var card=el("div","item"); card.style.cssText="display:flex;gap:14px;align-items:center;padding:12px 14px";
+        var th=el("div"); th.style.cssText="width:66px;height:66px;flex:0 0 66px;border:1px solid var(--line);border-radius:8px;background:#f7f8fa;display:flex;align-items:center;justify-content:center;overflow:hidden";
+        if(p.image){ var im=el("img"); im.src=p.image+"?_t="+Date.now(); im.style.cssText="max-width:100%;max-height:100%;object-fit:contain"; im.onerror=function(){th.innerHTML='<span class="muted" style="font-size:11px">없음</span>';}; th.appendChild(im); }
+        else th.innerHTML='<span class="muted" style="font-size:11px">없음</span>';
+        card.appendChild(th);
+        var mid=el("div"); mid.style.cssText="flex:1;min-width:0";
+        var hidden=(p.published===false);
+        mid.innerHTML='<div style="font-weight:700">'+esc(p.model||"(모델명 없음)")+(hidden?' <span style="color:#c0392b;font-size:12px">비공개</span>':'')+'</div>'+
+          '<div class="muted" style="font-size:12.5px">'+esc(catLabel(p.category))+' · '+esc(p.nameKo||"")+(p.procurementId?(' · 나라장터 '+esc(p.procurementId)):' · 식별번호 없음')+'</div>';
+        card.appendChild(mid);
+        var acts=el("div","item-actions");
+        acts.appendChild(mkBtn("수정","btn-line btn-sm",false,function(){ editingProductId=p.id; renderCatalog(host); window.scrollTo(0,0); }));
+        acts.appendChild(mkBtn("복제","btn-line btn-sm",false,function(){ duplicateProduct(p); }));
+        acts.appendChild(mkBtn(hidden?"공개":"숨김","btn-line btn-sm",false,function(){ p.published=hidden; renderTabs(); renderCatalog(host); }));
+        acts.appendChild(mkBtn("삭제","btn-red btn-sm",false,function(){ delProduct(p); }));
+        card.appendChild(acts);
+        listWrap.appendChild(card);
+      });
+    }
+    renderList();
+  }
+
+  function uid(prefix){ return (prefix||"p")+"-"+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+
+  function addProduct(){
+    var p={ id:uid("new"), category:(catFilter.cat!=="all"?catFilter.cat:"roadstud"), nameKo:"", nameEn:"",
+      model:"", procurementId:"", powerTypeKo:"", powerTypeEn:"", ledColors:[],
+      image:"", images:[], imageType:"product", specifications:{}, descriptionKo:"", descriptionEn:"",
+      featuresKo:[], featuresEn:[], published:false, verificationStatus:"needs_check" };
+    PDATA.products.push(p); editingProductId=p.id; renderTabs(); renderCatalog($("sections")); window.scrollTo(0,0);
+    toast("신규 제품 초안을 만들었습니다 (비공개 상태)");
+  }
+  function duplicateProduct(src){
+    var copy=JSON.parse(JSON.stringify(src)); copy.id=uid("copy"); copy.published=false;
+    if(copy.procurementId) copy.procurementId="";
+    var i=PDATA.products.indexOf(src); PDATA.products.splice(i+1,0,copy);
+    editingProductId=copy.id; renderTabs(); renderCatalog($("sections")); window.scrollTo(0,0);
+    toast("제품을 복제했습니다 (비공개 · 새 ID). 모델명/식별번호를 확인하세요.");
+  }
+  function delProduct(p){
+    var others=PDATA.products.filter(function(x){ return x!==p && x.image && p.image && x.image===p.image; });
+    var warn="이 제품을 삭제할까요?\n\n"+(p.model||p.nameKo||"")+"\n";
+    if(others.length) warn+="\n※ 같은 이미지를 쓰는 다른 제품 "+others.length+"개가 있어 이미지 파일은 삭제되지 않습니다.";
+    if(!confirm(warn)) return;
+    var i=PDATA.products.indexOf(p); PDATA.products.splice(i,1);
+    editingProductId=null; renderTabs(); renderCatalog($("sections"));
+  }
+
+  function renderProductForm(host){
+    var p=null; for(var i=0;i<PDATA.products.length;i++) if(PDATA.products[i].id===editingProductId){ p=PDATA.products[i]; break; }
+    if(!p){ editingProductId=null; renderProductList(host); return; }
+    host.appendChild(pSaveBar());
+    var head=el("div","sec-head");
+    var back=mkBtn("← 목록","btn-line btn-sm",false,function(){ editingProductId=null; renderCatalog(host); window.scrollTo(0,0); });
+    var h2=el("h2"); h2.textContent="제품 편집 — "+(p.model||"신규"); head.appendChild(h2); head.appendChild(back);
+    host.appendChild(head);
+
+    host.appendChild(groupCard("기본 정보",[
+      fSelect("상위 카테고리",p,"category",CATLIST.map(function(c){return {value:c.k,label:c.label};}),function(){ renderTabs(); }),
+      fText("제품군(하위, productGroup)",p,"productGroup","예: lt-gobo"),
+      fText("국문 제품명",p,"nameKo"),
+      fText("영문 제품명",p,"nameEn"),
+      fText("모델명",p,"model"),
+      fText("나라장터 식별번호",p,"procurementId","없으면 비워두세요(확인 중으로 표시)"),
+      fText("전원방식(국문)",p,"powerTypeKo","예: 하이브리드형 · 배터리형"),
+      fText("전원방식(영문)",p,"powerTypeEn","예: Hybrid · Battery"),
+      fCheck("홈페이지에 공개 (체크 해제 시 비공개)",p,"published")
+    ]));
+
+    host.appendChild(groupCard("대표 이미지",[
+      fImage("제품 이미지",p,"image"),
+      (function(){ var w=fldWrap("LED 색상 (쉼표로 구분)"); var i=el("input"); i.type="text";
+        i.value=Array.isArray(p.ledColors)?p.ledColors.join(", "):""; i.placeholder="예: White, Yellow";
+        i.oninput=function(){ p.ledColors=i.value.split(",").map(function(x){return x.trim();}).filter(Boolean); markP(); };
+        w.appendChild(i); return w; })()
+    ]));
+
+    // 사양표 (동적)
+    if(!p.specifications||typeof p.specifications!=="object") p.specifications={};
+    var sp=p.specifications;
+    var specCard=el("div","item"); var st=el("div","item-top"); st.innerHTML='<span class="tag">사양표 (항목 추가·삭제 가능)</span>'; specCard.appendChild(st);
+    function renderSpecs(){
+      [].slice.call(specCard.querySelectorAll(".specrow")).forEach(function(n){n.remove();});
+      var anchor=specCard.querySelector(".specadd");
+      SPEC_KEYS.forEach(function(k){
+        specCard.insertBefore(specRow(k[0],k[1],true), anchor);
+      });
+      if(!sp._labels) sp._labels={};
+      Object.keys(sp).forEach(function(key){
+        if(key==="_labels") return; if(SPEC_KEYS.some(function(k){return k[0]===key;})) return;
+        var lbl=(sp._labels[key]&&sp._labels[key].ko)||key;
+        specCard.insertBefore(specRow(key,lbl,false), anchor);
+      });
+    }
+    function specRow(key,label,fixed){
+      var r=el("div","fld specrow"); r.style.cssText="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px";
+      var lab=el("div"); lab.style.cssText="flex:0 0 130px;padding-top:9px;font-size:13px;font-weight:600;color:var(--navy)";
+      if(fixed){ lab.textContent=label; }
+      else { var li=el("input"); li.type="text"; li.value=label; li.placeholder="항목명"; li.style.cssText="width:124px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:13px";
+        li.oninput=function(){ if(!sp._labels)sp._labels={}; sp._labels[key]={ko:li.value,en:li.value}; markP(); }; lab.appendChild(li); }
+      r.appendChild(lab);
+      var v=el("input"); v.type="text"; v.value=sp[key]||""; v.placeholder="값"; v.style.cssText="flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:7px;font-size:13.5px";
+      v.oninput=function(){ sp[key]=v.value; markP(); };
+      r.appendChild(v);
+      if(!fixed){ r.appendChild(mkBtn("×","btn-red btn-sm",false,function(){ delete sp[key]; if(sp._labels)delete sp._labels[key]; renderSpecs(); markP(); })); }
+      return r;
+    }
+    var addSpec=el("div","specadd"); addSpec.style.margin="4px 0";
+    addSpec.appendChild(mkBtn("+ 사양 항목 추가","btn-line btn-sm",false,function(){
+      var key=uid("spec"); sp[key]=""; if(!sp._labels)sp._labels={}; sp._labels[key]={ko:"",en:""}; renderSpecs(); markP();
+    }));
+    specCard.appendChild(addSpec);
+    renderSpecs();
+    host.appendChild(specCard);
+
+    host.appendChild(groupCard("제품 설명",[
+      fArea("국문 설명",p,"descriptionKo"),
+      fArea("영문 설명",p,"descriptionEn")
+    ]));
+
+    host.appendChild(listEditor("제품 특징 (국문)",p,"featuresKo"));
+    host.appendChild(listEditor("제품 특징 (영문)",p,"featuresEn"));
+  }
+
+  // mark product-data dirty (separate from content.json dirty): refresh sidebar badge + product save bar
+  function markP(){ renderTabs(); paintPBar(); }
+
+  function listEditor(title,obj,key){
+    if(!Array.isArray(obj[key])) obj[key]=[];
+    var card=el("div","item"); var top=el("div","item-top"); top.innerHTML='<span class="tag">'+esc(title)+'</span>'; card.appendChild(top);
+    var wrap=el("div");
+    function render(){
+      wrap.innerHTML="";
+      obj[key].forEach(function(val,idx){
+        var r=el("div","fld"); r.style.cssText="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px";
+        var t=el("textarea"); t.value=val; t.style.minHeight="42px";
+        t.oninput=function(){ obj[key][idx]=t.value; markP(); };
+        r.appendChild(t);
+        r.appendChild(mkBtn("×","btn-red btn-sm",false,function(){ obj[key].splice(idx,1); render(); markP(); }));
+        wrap.appendChild(r);
+      });
+    }
+    render(); card.appendChild(wrap);
+    card.appendChild(addBtn("+ 항목 추가",function(){ obj[key].push(""); render(); markP(); }));
+    return card;
+  }
+
+  function saveProducts(){
+    if(!pDirty()) return;
+    toast("제품 데이터 저장 중…");
+    var payload=JSON.stringify(PDATA,null,1);
+    var b64=b64EncodeUtf8(payload);
+    ghPut(PRODUCTS_PATH, b64, "Update products via admin", productsSha)
+      .then(function(j){
+        if(j&&j.content&&j.content.sha) productsSha=j.content.sha;
+        pOriginal=JSON.stringify(PDATA);
+        renderTabs(); renderCatalog($("sections"));
+        toast("제품 저장 완료. 약 1~2분 후 실제 사이트에 반영됩니다.");
+      })
+      .catch(function(err){ toast("제품 저장 실패: "+(err&&err.message||""),true); });
+  }
+
   function doSave(){
     if(!isDirty()) return;
     $("saveBtn").disabled=true;
