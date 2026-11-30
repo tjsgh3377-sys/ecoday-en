@@ -147,6 +147,40 @@
       if (ihost) loadInstalls(ihost);
     });
 
+  // ---- certification page (cert.html / ko/cert.html) renders from data/certificates.json ----
+  if (document.getElementById("cms-certs") || document.getElementById("cms-ip")) loadCertificates();
+
+  function certBtn(cap, img, alt) {
+    return '<button class="cgal-item reveal" type="button" data-cap="' + esc(cap) + '"><div class="shot">' +
+      '<img loading="lazy" src="' + esc(BASE + img) + '" alt="' + esc(alt) + '"></div>' +
+      '<span class="cap">' + esc(cap) + '</span></button>';
+  }
+  function loadCertificates() {
+    fetch(BASE + "data/certificates.json", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var certs = (d.certificates || []).filter(function (c) { return c.published !== false; });
+        var ips = (d.intellectualProperties || []).filter(function (c) { return c.published !== false; });
+        var ch = document.getElementById("cms-certs");
+        if (ch) ch.innerHTML = certs.map(function (c) {
+          var t = KO ? c.titleKo : c.titleEn; return certBtn(t, c.image, t);
+        }).join("");
+        var ih = document.getElementById("cms-ip");
+        if (ih) ih.innerHTML = ips.map(function (c) {
+          var t = KO ? c.titleKo : c.titleEn; var ty = KO ? c.typeKo : c.typeEn;
+          return certBtn(ty ? (t + " (" + ty + ")") : t, c.image, t);
+        }).join("");
+        var sum = document.getElementById("cms-ip-summary");
+        if (sum) {
+          var pat = ips.filter(function (x) { return x.typeKo === "특허"; }).length;
+          var des = ips.length - pat;
+          sum.textContent = KO
+            ? ("특허 " + pat + "건과 디자인등록 " + des + "건으로 총 " + ips.length + "건의 지식재산권을 보유하고 있습니다. 이미지를 클릭하면 크게 볼 수 있습니다.")
+            : (pat + " patents and " + des + " design registrations — " + ips.length + " IP rights in total. Click an image to enlarge.");
+        }
+      }).catch(function () { });
+  }
+
   // ---- shared catalog (products + installs) ----
   function loadCatalog(host, category, pg) {
     Promise.all([
@@ -170,6 +204,7 @@
   function instFilterKey(cat) { return (cat === "sign" || cat === "chevron") ? "signs" : cat; }
 
   function renderInstallations(host, installs) {
+    installs = (installs || []).filter(function (c) { return c.published !== false; });
     var FILTERS = [
       ["all", L("전체", "All")], ["roadstud", L("도로표지병", "Road Stud")],
       ["lighting", L("LED 경관조명기구", "LED Landscape Lighting")], ["bollard", L("볼라드", "Bollard")],

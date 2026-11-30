@@ -250,36 +250,45 @@
     activate(hash && wrap.querySelector('.ptab[data-tab="' + hash + '"]') ? hash : tabs[0].dataset.tab);
   });
 
-  // certificate / gallery lightbox (activates when .cgal-item cards exist)
+  // certificate / gallery lightbox — event delegation so JS-injected .cgal-item cards also work.
   (function () {
-    var items = Array.prototype.slice.call(document.querySelectorAll(".cgal-item"));
-    if (!items.length) return;
-    var list = items.map(function (el) {
-      var img = el.querySelector("img");
-      return { src: img ? img.getAttribute("src") : "", cap: el.getAttribute("data-cap") || (img ? img.alt : "") };
-    });
-    var cur = 0;
-    var ov = document.createElement("div");
-    ov.className = "lb-overlay"; ov.hidden = true;
-    ov.innerHTML = '<button class="lb-close" aria-label="close">×</button>' +
-      '<button class="lb-nav lb-prev" aria-label="prev">‹</button>' +
-      '<figure class="lb-fig"><img class="lb-img" alt=""><figcaption class="lb-cap"></figcaption></figure>' +
-      '<button class="lb-nav lb-next" aria-label="next">›</button>';
-    document.body.appendChild(ov);
-    var lim = ov.querySelector(".lb-img"), lcap = ov.querySelector(".lb-cap");
-    function show(i) { cur = (i + list.length) % list.length; lim.src = list[cur].src; lim.alt = list[cur].cap; lcap.textContent = list[cur].cap; }
-    function open(i) { show(i); ov.hidden = false; document.body.style.overflow = "hidden"; }
-    function close() { ov.hidden = true; document.body.style.overflow = ""; }
-    items.forEach(function (el, i) { el.addEventListener("click", function () { open(i); }); });
-    ov.querySelector(".lb-close").addEventListener("click", close);
-    ov.querySelector(".lb-prev").addEventListener("click", function (e) { e.stopPropagation(); show(cur - 1); });
-    ov.querySelector(".lb-next").addEventListener("click", function (e) { e.stopPropagation(); show(cur + 1); });
-    ov.addEventListener("click", function (e) { if (e.target === ov) close(); });
-    document.addEventListener("keydown", function (e) {
-      if (ov.hidden) return;
-      if (e.key === "Escape") close();
-      else if (e.key === "ArrowLeft") show(cur - 1);
-      else if (e.key === "ArrowRight") show(cur + 1);
+    var ov = null, lim = null, lcap = null, list = [], cur = 0;
+    function build() {
+      list = Array.prototype.slice.call(document.querySelectorAll(".cgal-item")).map(function (el) {
+        var img = el.querySelector("img");
+        return { el: el, src: img ? img.getAttribute("src") : "", cap: el.getAttribute("data-cap") || (img ? img.alt : "") };
+      });
+    }
+    function show(i) { if (!list.length) return; cur = (i + list.length) % list.length; lim.src = list[cur].src; lim.alt = list[cur].cap; lcap.textContent = list[cur].cap; }
+    function close() { if (ov) { ov.hidden = true; document.body.style.overflow = ""; } }
+    function ensureOv() {
+      if (ov) return;
+      ov = document.createElement("div");
+      ov.className = "lb-overlay"; ov.hidden = true;
+      ov.innerHTML = '<button class="lb-close" aria-label="close">×</button>' +
+        '<button class="lb-nav lb-prev" aria-label="prev">‹</button>' +
+        '<figure class="lb-fig"><img class="lb-img" alt=""><figcaption class="lb-cap"></figcaption></figure>' +
+        '<button class="lb-nav lb-next" aria-label="next">›</button>';
+      document.body.appendChild(ov);
+      lim = ov.querySelector(".lb-img"); lcap = ov.querySelector(".lb-cap");
+      ov.querySelector(".lb-close").addEventListener("click", close);
+      ov.querySelector(".lb-prev").addEventListener("click", function (e) { e.stopPropagation(); show(cur - 1); });
+      ov.querySelector(".lb-next").addEventListener("click", function (e) { e.stopPropagation(); show(cur + 1); });
+      ov.addEventListener("click", function (e) { if (e.target === ov) close(); });
+      document.addEventListener("keydown", function (e) {
+        if (!ov || ov.hidden) return;
+        if (e.key === "Escape") close();
+        else if (e.key === "ArrowLeft") show(cur - 1);
+        else if (e.key === "ArrowRight") show(cur + 1);
+      });
+    }
+    document.addEventListener("click", function (e) {
+      var it = e.target && e.target.closest ? e.target.closest(".cgal-item") : null;
+      if (!it) return;
+      build();
+      var idx = -1; for (var i = 0; i < list.length; i++) { if (list[i].el === it) { idx = i; break; } }
+      if (idx < 0) return;
+      ensureOv(); show(idx); ov.hidden = false; document.body.style.overflow = "hidden";
     });
   })();
 })();

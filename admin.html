@@ -331,6 +331,7 @@
     $("dirtyLabel").innerHTML = d ? '<span class="dirty-dot"></span>저장하지 않은 변경사항' : '모든 변경사항 저장됨';
     $("saveBtn").disabled=!d; $("revertBtn").disabled=!d;
     try{ if(typeof paintPBar==="function") paintPBar(); }catch(e){}
+    try{ if(typeof paintExtBar==="function") paintExtBar(); }catch(e){}
   }
 
   // ---------- tabs ----------
@@ -355,6 +356,13 @@
     tab("개별 제품 관리"+(pLoaded?(" ("+PDATA.products.length+")"):"")+(pDirty()?" ·변경":""), CAT_KEY, function(){
       activeTab=CAT_KEY; editingProductId=null; renderTabs(); renderSection();
     });
+    grp("인증 · 설치");
+    tab("인증서 · 지식재산권"+(EXT.certs.loaded?"":"")+(extDirty(EXT.certs)?" ·변경":""), EXT.certs.key, function(){
+      activeTab=EXT.certs.key; renderTabs(); renderSection();
+    });
+    tab("설치사례 관리"+(EXT.installs.loaded?(" ("+EXT.installs.data.installs.length+")"):"")+(extDirty(EXT.installs)?" ·변경":""), EXT.installs.key, function(){
+      activeTab=EXT.installs.key; renderTabs(); renderSection();
+    });
     grp("사이트");
     tab("헤더 · 푸터 설정", SITE_KEY, function(){ activeTab=SITE_KEY; renderTabs(); renderSection(); });
     grp("문의");
@@ -370,9 +378,12 @@
   // ---------- section render ----------
   function renderSection(){
     var savebar=document.querySelector(".savebar");
-    if(savebar) savebar.style.display=(activeTab===INQ_KEY||activeTab===CAT_KEY)?"none":"";
+    var ownBar=(activeTab===INQ_KEY||activeTab===CAT_KEY||activeTab===EXT.certs.key||activeTab===EXT.installs.key);
+    if(savebar) savebar.style.display=ownBar?"none":"";
     if(activeTab===INQ_KEY){ renderInquiries($("sections")); return; }
     if(activeTab===CAT_KEY){ renderCatalog($("sections")); return; }
+    if(activeTab===EXT.certs.key){ renderExt($("sections"),EXT.certs); return; }
+    if(activeTab===EXT.installs.key){ renderExt($("sections"),EXT.installs); return; }
     if(activeTab===SITE_KEY){ renderSiteEditor($("sections")); return; }
     if(activeTab===PP_KEY){ renderProductEditor($("sections")); return; }
     var s=secDef(activeTab);
@@ -1095,6 +1106,115 @@
         toast("제품 저장 완료. 약 1~2분 후 실제 사이트에 반영됩니다.");
       })
       .catch(function(err){ toast("제품 저장 실패: "+(err&&err.message||""),true); });
+  }
+
+  // ========== 외부 데이터 파일 범용 편집기 (인증서 / 설치사례) ==========
+  var IP_TYPES = [
+    {ko:"특허", en:"Patent"}, {ko:"디자인등록", en:"Design Reg."},
+    {ko:"관련디자인등록", en:"Related Design Reg."}, {ko:"상표권", en:"Trademark"},
+    {ko:"실용신안권", en:"Utility Model"}, {ko:"기타", en:"Other"}
+  ];
+  var EXT = {
+    certs: {
+      key:"__certs__", path:"data/certificates.json", label:"인증서 · 지식재산권",
+      sha:null, data:null, orig:null, loaded:false,
+      groups:[
+        { arr:"certificates", label:"기업 인증서", newItem:function(){return {id:uid("cert"),titleKo:"",titleEn:"",image:"",entity:"",published:true};},
+          fields:[["titleKo","국문 제목","text"],["titleEn","영문 제목","text"],["entity","발급 법인명","text"],["image","인증서 이미지","image"]] },
+        { arr:"intellectualProperties", label:"지식재산권 (특허·디자인)", newItem:function(){return {id:uid("ip"),titleKo:"",titleEn:"",typeKo:"특허",typeEn:"Patent",image:"",published:true};},
+          fields:[["titleKo","국문 제목","text"],["titleEn","영문 제목","text"],["typeKo","유형","iptype"],["image","문서 이미지","image"]] }
+      ]
+    },
+    installs: {
+      key:"__installs__", path:"data/catalog_installs.json", label:"설치사례",
+      sha:null, data:null, orig:null, loaded:false,
+      groups:[
+        { arr:"installs", label:"설치사례", filterCat:true, newItem:function(){return {id:uid("inst"),category:"roadstud",titleKo:"",titleEn:"",subcategoryKo:"",subcategoryEn:"",image:"",published:true};},
+          fields:[["category","카테고리","catsel"],["titleKo","국문 제목","text"],["titleEn","영문 제목","text"],["subcategoryKo","국문 소분류","text"],["subcategoryEn","영문 소분류","text"],["image","설치 사진","image"]] }
+      ]
+    }
+  };
+  var activeExt = null;         // 현재 편집 중인 EXT cfg
+  var extCatFilter = "all";
+
+  function extDirty(cfg){ return cfg && cfg.loaded && cfg.orig!==null && JSON.stringify(cfg.data)!==cfg.orig; }
+  function extLoad(cfg,cb){
+    ghGet(cfg.path).then(function(file){
+      cfg.sha=file.sha||null;
+      var d; try{ d=file.content?JSON.parse(b64DecodeUtf8(file.content)):{}; }catch(e){ d={}; }
+      cfg.groups.forEach(function(g){ if(!Array.isArray(d[g.arr])) d[g.arr]=[]; });
+      cfg.data=d; cfg.orig=JSON.stringify(d); cfg.loaded=true; if(cb)cb(true);
+    }).catch(function(err){ toast(cfg.label+" 불러오기 실패: "+(err&&err.message||""),true); if(cb)cb(false); });
+  }
+  function extMark(cfg){ renderTabs(); paintExtBar(cfg); }
+  function paintExtBar(cfg){
+    cfg=cfg||activeExt; var bar=document.getElementById("extbar"); if(!bar||!cfg) return;
+    bar.innerHTML="";
+    var d=extDirty(cfg);
+    var lbl=el("span","muted"); lbl.style.marginRight="auto";
+    lbl.innerHTML=d?'<span class="dirty-dot"></span>저장하지 않은 변경사항':'모든 변경사항 저장됨';
+    bar.appendChild(lbl);
+    bar.appendChild(mkBtn("되돌리기","btn-line btn-sm",!d,function(){ if(confirm("불러온 뒤의 모든 변경을 취소할까요?")){ cfg.data=JSON.parse(cfg.orig); renderTabs(); renderExt($("sections"),cfg); } }));
+    bar.appendChild(mkBtn(d?"저장 & 게시":"저장됨","btn-green btn-sm",!d,function(){ extSave(cfg); }));
+  }
+  function extSave(cfg){
+    if(!extDirty(cfg)) return; toast(cfg.label+" 저장 중…");
+    ghPut(cfg.path, b64EncodeUtf8(JSON.stringify(cfg.data,null,1)), "Update "+cfg.path+" via admin", cfg.sha)
+      .then(function(j){ if(j&&j.content&&j.content.sha) cfg.sha=j.content.sha; cfg.orig=JSON.stringify(cfg.data); renderTabs(); renderExt($("sections"),cfg); toast(cfg.label+" 저장 완료. 약 1~2분 후 반영됩니다."); })
+      .catch(function(err){ toast(cfg.label+" 저장 실패: "+(err&&err.message||""),true); });
+  }
+
+  function renderExt(host,cfg){
+    activeExt=cfg; host.innerHTML="";
+    if(!cfg.loaded){ host.innerHTML='<div class="muted" style="padding:34px;text-align:center">'+esc(cfg.label)+' 불러오는 중…</div>'; extLoad(cfg,function(){ if(activeTab===cfg.key){ renderTabs(); renderExt(host,cfg); } }); return; }
+    var bar=el("div"); bar.id="extbar"; bar.style.cssText="display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-bottom:12px;flex-wrap:wrap"; host.appendChild(bar); paintExtBar(cfg);
+    cfg.groups.forEach(function(g){ renderExtGroup(host,cfg,g); });
+  }
+
+  function extField(f,obj,cfg){
+    var name=f[0], label=f[1], type=f[2];
+    if(type==="area") return fArea(label,obj,name);
+    if(type==="image") return fImage(label,obj,name);
+    if(type==="catsel") return fSelect(label,obj,name,CATLIST.map(function(c){return {value:c.k,label:c.label};}),function(){ extMark(cfg); });
+    if(type==="iptype"){
+      var w=fldWrap(label); var s=el("select"); s.style.cssText="width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:14px";
+      IP_TYPES.forEach(function(t){ var o=el("option"); o.value=t.ko; o.textContent=t.ko; if(obj.typeKo===t.ko)o.selected=true; s.appendChild(o); });
+      s.onchange=function(){ obj.typeKo=s.value; var m=IP_TYPES.filter(function(t){return t.ko===s.value;})[0]; obj.typeEn=m?m.en:s.value; extMark(cfg); };
+      w.appendChild(s); return w;
+    }
+    // default text
+    var w=fldWrap(label); var i=el("input"); i.type="text"; i.value=obj[name]||"";
+    i.oninput=function(){ obj[name]=i.value; extMark(cfg); }; w.appendChild(i); return w;
+  }
+
+  function renderExtGroup(host,cfg,g){
+    var arr=cfg.data[g.arr];
+    var head=el("div","sec-head");
+    head.innerHTML='<h2>'+esc(g.label)+'</h2><span class="cnt">'+arr.length+'개</span>';
+    host.appendChild(head);
+    if(g.filterCat){
+      var sel=el("select"); sel.style.cssText="margin-bottom:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;font-size:14px";
+      var oa=el("option"); oa.value="all"; oa.textContent="전체 카테고리"; if(extCatFilter==="all")oa.selected=true; sel.appendChild(oa);
+      CATLIST.forEach(function(c){ var o=el("option"); o.value=c.k; o.textContent=c.label; if(extCatFilter===c.k)o.selected=true; sel.appendChild(o); });
+      sel.onchange=function(){ extCatFilter=sel.value; renderExt(host,cfg); };
+      host.appendChild(sel);
+    }
+    arr.forEach(function(it,idx){
+      if(g.filterCat && extCatFilter!=="all" && it.category!==extCatFilter) return;
+      var card=el("div","item");
+      var top=el("div","item-top");
+      var pub=(it.published!==false);
+      top.innerHTML='<span class="tag">'+esc(g.label)+' #'+(idx+1)+(pub?'':' · <span style="color:#c0392b">비공개</span>')+'</span>';
+      var acts=el("div","item-actions");
+      acts.appendChild(mkBtn("↑","btn-line btn-sm",idx===0,function(){ var t=arr[idx-1];arr[idx-1]=arr[idx];arr[idx]=t; renderExt(host,cfg); extMark(cfg); }));
+      acts.appendChild(mkBtn("↓","btn-line btn-sm",idx===arr.length-1,function(){ var t=arr[idx+1];arr[idx+1]=arr[idx];arr[idx]=t; renderExt(host,cfg); extMark(cfg); }));
+      acts.appendChild(mkBtn(pub?"숨김":"공개","btn-line btn-sm",false,function(){ it.published=!pub; renderExt(host,cfg); extMark(cfg); }));
+      acts.appendChild(mkBtn("삭제","btn-red btn-sm",false,function(){ if(confirm("이 항목을 삭제할까요?")){ arr.splice(idx,1); renderExt(host,cfg); extMark(cfg); } }));
+      top.appendChild(acts); card.appendChild(top);
+      g.fields.forEach(function(f){ card.appendChild(extField(f,it,cfg)); });
+      host.appendChild(card);
+    });
+    host.appendChild(addBtn("+ "+g.label+" 추가",function(){ arr.push(g.newItem()); renderExt(host,cfg); extMark(cfg); window.scrollTo(0,document.body.scrollHeight); }));
   }
 
   function doSave(){
